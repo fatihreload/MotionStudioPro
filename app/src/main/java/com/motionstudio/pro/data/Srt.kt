@@ -6,7 +6,7 @@ object Srt {
         return "%02d:%02d:%02d,%03d".format(t / 3600000, (t / 60000) % 60, (t / 1000) % 60, t % 1000)
     }
 
-    fun format(items: List<TextItem>): String = items.sortedBy { it.startMs }.withIndex().joinToString("\n") { (i, t) ->
+    fun format(items: List<TextClip>): String = items.sortedBy { it.startMs }.withIndex().joinToString("\n") { (i, t) ->
         "${i + 1}\n${ts(t.startMs)} --> ${ts(t.endMs)}\n${t.text}\n"
     }
 

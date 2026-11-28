@@ -76,7 +76,7 @@ class ExportViewModel(app: Application) : AndroidViewModel(app) {
         return (base * quality.factor * if (h265) 0.7f else 1f).toInt()
     }
 
-    fun estimateBytes(): Long = ((bitrate() + 128_000L) * ((project?.durationMs ?: 0) / 1000.0) / 8).toLong()
+    fun estimateBytes(): Long = ((bitrate() + 128_000L) * ((project?.durationMs ?: 0L) / 1000.0) / 8).toLong()
 
     private fun outSize(p: Project): Pair<Int, Int> {
         val r = p.canvas.ratio

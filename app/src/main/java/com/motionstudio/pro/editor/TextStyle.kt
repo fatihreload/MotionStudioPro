@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.motionstudio.pro.data.TextItem
+import com.motionstudio.pro.data.TextClip
 import java.io.File
 
 data class FontOption(val key: String, val label: String, val path: String?, val typeface: Typeface)
@@ -17,7 +17,7 @@ fun typefaceFor(font: String, path: String?, bold: Boolean = false): Typeface = 
     if (bold) Typeface.create(base, Typeface.BOLD) else base
 }
 
-fun typefaceOf(t: TextItem): Typeface = typefaceFor(t.font, t.fontPath, t.bold)
+fun typefaceOf(t: TextClip): Typeface = typefaceFor(t.font, null, t.bold)
 
 private val builtin = listOf(
     "sans-serif" to "Sans", "sans-serif-light" to "Sans Light", "sans-serif-medium" to "Sans Medium",

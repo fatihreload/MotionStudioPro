@@ -27,7 +27,7 @@ object MediaImporter {
                 r.setDataSource(ctx, uri)
                 val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
                 if (dur <= 0) return null
-                return AudioClip(UUID.randomUUID().toString(), uri.toString(), name, "music", dur, 0, dur, 0)
+                return AudioClip(id = UUID.randomUUID().toString(), uri = uri.toString(), name = name, kind = AudioKind.MUSIC, startMs = 0, sourceDurationMs = dur, inMs = 0, outMs = dur)
             } finally { r.release() }
         } catch (_: Exception) { return null }
     }

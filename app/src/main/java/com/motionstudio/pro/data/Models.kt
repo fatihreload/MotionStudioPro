@@ -30,44 +30,20 @@ data class Clip(
 }
 
 @Serializable
-data class AudioClip(
-    val id: String, val uri: String, val name: String, val kind: String = "music",
-    val sourceDurationMs: Long, val inMs: Long, val outMs: Long, val startMs: Long, val volume: Float = 1f,
-) {
-    val durationMs: Long get() = outMs - inMs
-    val endMs: Long get() = startMs + durationMs
-}
-
-@Serializable
-data class TextItem(
-    val id: String, val text: String, val startMs: Long, val durationMs: Long,
-    val font: String = "sans-serif", val fontPath: String? = null,
-    val sizeFrac: Float = 0.06f, val color: Long = 0xFFFFFFFFL,
-    val bold: Boolean = false, val box: Boolean = false,
-    val x: Float = 0.5f, val y: Float = 0.5f, val caption: Boolean = false,
-) { val endMs: Long get() = startMs + durationMs }
-
-@Serializable
-data class CanvasSettings(val ratio: String = "ORIGINAL", val fill: Boolean = false)
-
-@Serializable
 data class Project(
     val id: String,
     val name: String,
     val clips: List<Clip> = emptyList(),
     val updatedAt: Long = 0L,
     val audio: List<AudioClip> = emptyList(),
-    val texts: List<TextItem> = emptyList(),
-    val canvas: CanvasSettings = CanvasSettings(),
+    val texts: List<TextClip> = emptyList(),
+    val canvas: CanvasSpec = CanvasSpec(),
 ) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
     fun hasId(id: String) = clips.any { it.id == id } || audio.any { it.id == id } || texts.any { it.id == id }
 }
 
-fun canvasAspect(p: Project): Float = when (p.canvas.ratio) {
-    "16:9" -> 16f / 9; "9:16" -> 9f / 16; "1:1" -> 1f; "4:5" -> 0.8f; "3:4" -> 0.75f
-    else -> p.clips.firstOrNull()?.let { if (it.height > 0) it.width.toFloat() / it.height else null } ?: (16f / 9)
-}
+fun canvasAspect(p: Project): Float = p.canvas.ratio
 
 @Serializable enum class AudioKind { MUSIC, VOICE }
 
