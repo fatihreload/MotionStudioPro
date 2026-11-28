@@ -2,27 +2,31 @@
 
 package com.motionstudio.pro.editor
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,9 +40,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.motionstudio.pro.data.Clip
-import com.motionstudio.pro.data.ClipType
+import com.motionstudio.pro.data.*
 import com.motionstudio.pro.ui.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,17 +68,29 @@ private fun globalPos(player: ExoPlayer, clips: List<Clip>): Long {
     return clips.take(idx).sumOf { it.durationMs } + player.currentPosition.coerceAtLeast(0)
 }
 
-private val comingSoon = listOf("Audio" to "Tahap 2", "Teks" to "Tahap 2", "Caption" to "Tahap 2", "Voice Over" to "Tahap 2",
-    "Canvas" to "Tahap 2", "Efek" to "Tahap 3", "Filter" to "Tahap 3", "Adjust" to "Tahap 3", "Transisi" to "Tahap 3",
+private fun clipAt(clips: List<Clip>, ms: Long): Clip? {
+    var start = 0L
+    for (c in clips) { if (ms < start + c.durationMs) return c; start += c.durationMs }
+    return clips.lastOrNull()
+}
+
+private enum class Tab(val label: String) { EDIT("Edit"), AUDIO("Audio"), TEXT("Teks"), CAPTION("Caption"), CANVAS("Canvas") }
+
+private val later = listOf("Efek" to "Tahap 3", "Filter" to "Tahap 3", "Adjust" to "Tahap 3", "Transisi" to "Tahap 3",
     "Keyframe" to "Tahap 3", "Chroma Key" to "Tahap 4", "Mask" to "Tahap 4", "Tracking" to "Tahap 4", "AI" to "Tahap 4")
 
 @Composable
 fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm: EditorViewModel = viewModel()) {
     val ctx = LocalContext.current
     val s by vm.state.collectAsStateWithLifecycle()
-    val clips = s.project?.clips ?: emptyList()
-    val total = s.project?.durationMs ?: 0L
-    val selected = clips.firstOrNull { it.id == s.selectedId }
+    val p = s.project
+    val clips = p?.clips ?: emptyList()
+    val audio = p?.audio ?: emptyList()
+    val texts = p?.texts ?: emptyList()
+    val total = p?.durationMs ?: 0L
+    val sel = s.sel
+    val selClip = if (sel != null && sel.kind == SelKind.CLIP) clips.firstOrNull { it.id == sel.id } else null
+    val selText = if (sel != null && sel.kind == SelKind.TEXT) texts.firstOrNull { it.id == sel.id } else null
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -82,52 +98,103 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
     LaunchedEffect(s.message) { s.message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
 
     val player = remember { ExoPlayer.Builder(ctx).build() }
+    val audioPrev = remember { AudioPreview(ctx) }
     var isPlaying by remember { mutableStateOf(false) }
     DisposableEffect(player) {
         val l = object : Player.Listener { override fun onIsPlayingChanged(p: Boolean) { isPlaying = p } }
         player.addListener(l)
-        onDispose { player.removeListener(l); player.release() }
+        onDispose { player.removeListener(l); player.release(); audioPrev.release() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
-        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { player.pause(); vm.flush() } }
+        val o = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { player.pause(); audioPrev.pauseAll(); vm.flush() } }
         lifecycle.addObserver(o); onDispose { lifecycle.removeObserver(o); vm.flush() }
     }
 
-    // Sinkronkan playlist player dengan daftar klip setiap ada perubahan edit.
     LaunchedEffect(clips) {
         if (clips.isEmpty()) player.clearMediaItems()
         else { player.setMediaItems(clips.map { it.toMediaItem() }); player.prepare(); seekGlobal(player, clips, vm.state.value.playheadMs) }
     }
+    LaunchedEffect(audio) { audioPrev.sync(audio) }
     LaunchedEffect(isPlaying, clips) {
         while (isPlaying) { vm.setPlayhead(globalPos(player, clips)); delay(33) }
     }
+    LaunchedEffect(s.playheadMs, isPlaying, audio, clips) {
+        audioPrev.update(audio, s.playheadMs, isPlaying)
+        player.volume = clipAt(clips, s.playheadMs)?.volume ?: 1f
+    }
 
+    var tab by remember { mutableStateOf(Tab.EDIT) }
     var dpPerSec by remember { mutableFloatStateOf(60f) }
     var showTrim by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { vm.importUris(it) }
-    val importMedia = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+    var showVoice by remember { mutableStateOf(false) }
+    var showSafe by remember { mutableStateOf(false) }
+    val soon = { name: String -> scope.launch { snack.showSnackbar("$name belum tersedia") }; Unit }
+
+    val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { vm.importUris(it) }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.addAudio(it) }
+    val pickFont = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? -> if (u != null) vm.importFont(u) }
+    val pickSubs = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u: Uri? ->
+        if (u != null) {
+            val txt = try { ctx.contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } } catch (_: Exception) { null }
+            if (txt != null) vm.importSubs(txt) else vm.msg("File tidak bisa dibaca")
+        }
+    }
+    fun write(u: Uri?, text: String) {
+        if (u == null) return
+        try { ctx.contentResolver.openOutputStream(u)?.use { it.write(text.toByteArray()) }; vm.msg("Subtitle tersimpan") }
+        catch (_: Exception) { vm.msg("Gagal menyimpan file") }
+    }
+    val saveSrt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/x-subrip")) { u -> write(u, vm.subsText(false)) }
+    val saveVtt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/vtt")) { u -> write(u, vm.subsText(true)) }
+
+    val importMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val seek = { ms: Long -> vm.setPlayhead(ms); seekGlobal(player, clips, ms) }
+    val resolver = remember(ctx) { FontStore.resolver(ctx) }
 
     Scaffold(containerColor = Bg, snackbarHost = { SnackbarHost(snack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali") }
-                Text(s.project?.name ?: "Memuat…", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                Text(p?.name ?: "Memuat…", Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium)
                 Button({ vm.flush(); player.pause(); onExport(id) }, enabled = clips.isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(containerColor = Purple)) { Text("Ekspor") }
                 Spacer(Modifier.width(8.dp))
             }
-            Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
-                AndroidView({ c -> PlayerView(c).apply { useController = false; this.player = player } }, Modifier.fillMaxSize())
-                if (clips.isEmpty()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(Color.Black), Alignment.Center) {
+                val cv = p?.canvas ?: CanvasSpec()
+                val frame = if (cv.ratio > maxWidth / maxHeight) Modifier.fillMaxWidth().aspectRatio(cv.ratio)
+                else Modifier.fillMaxHeight().aspectRatio(cv.ratio)
+                Box(frame.background(Color(0xFF050508))) {
+                    AndroidView({ c -> PlayerView(c).apply { useController = false; this.player = player } },
+                        Modifier.fillMaxSize(), update = {
+                            it.resizeMode = if (cv.fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        })
+                    Canvas(Modifier.fillMaxSize().pointerInput(selText?.id) {
+                        val tid = selText?.id ?: return@pointerInput
+                        detectDragGestures(onDragEnd = { vm.commitLive() }, onDragCancel = { vm.commitLive() }) { change, drag ->
+                            change.consume()
+                            val w = size.width.toFloat(); val h = size.height.toFloat()
+                            vm.updateText(tid) { it.copy(x = (it.x + drag.x / w).coerceIn(0f, 1f), y = (it.y + drag.y / h).coerceIn(0f, 1f)) }
+                        }
+                    }) {
+                        drawIntoCanvas { c -> TextRenderer.draw(c.nativeCanvas, size.width, size.height, texts, s.playheadMs, resolver) }
+                        if (showSafe) {
+                            val top = if (cv.ratio < 1f) 0.12f else 0.06f; val bottom = if (cv.ratio < 1f) 0.2f else 0.06f; val side = 0.05f
+                            drawRect(Cyan, Offset(size.width * side, size.height * top),
+                                Size(size.width * (1 - 2 * side), size.height * (1 - top - bottom)),
+                                style = Stroke(2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+                        }
+                    }
+                    if (clips.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Belum ada media", color = Color.Gray); Spacer(Modifier.height(8.dp))
                         Button(importMedia) { Text("Impor video / foto") }
                     }
+                    if (s.busy) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Cyan)
                 }
-                if (s.importing) CircularProgressIndicator(color = Cyan)
             }
+
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({
                     if (isPlaying) player.pause() else if (clips.isNotEmpty()) {
@@ -139,50 +206,55 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                 IconButton({ dpPerSec = (dpPerSec / 1.4f).coerceIn(8f, 600f) }) { Icon(Icons.Default.ZoomOut, "Zoom out") }
                 IconButton({ dpPerSec = (dpPerSec * 1.4f).coerceIn(8f, 600f) }) { Icon(Icons.Default.ZoomIn, "Zoom in") }
             }
-            Timeline(clips, s.selectedId, s.playheadMs, total, dpPerSec,
-                onZoom = { dpPerSec = (dpPerSec * it).coerceIn(8f, 600f) }, onSelect = vm::select, onSeek = seek,
-                modifier = Modifier.fillMaxWidth().height(96.dp))
 
-            if (showTrim && selected != null) {
-                var range by remember(selected.id, selected.inMs, selected.outMs) {
-                    mutableStateOf(selected.inMs.toFloat()..selected.outMs.toFloat())
-                }
-                Column(Modifier.fillMaxWidth().background(SurfHigh).padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    Text("Trim: ${formatTime(range.start.toLong())} – ${formatTime(range.endInclusive.toLong())} " +
-                        "(${formatTime((range.endInclusive - range.start).toLong())})", fontSize = 12.sp)
-                    RangeSlider(range, { range = it }, valueRange = 0f..selected.sourceDurationMs.toFloat(),
-                        onValueChangeFinished = { vm.trim(selected.id, range.start.toLong(), range.endInclusive.toLong()) })
-                }
-            }
+            if (p != null) Timeline(p, sel, s.playheadMs, dpPerSec,
+                onZoom = { dpPerSec = (dpPerSec * it).coerceIn(8f, 600f) },
+                onSelect = { vm.select(it) }, onSeek = seek, modifier = Modifier.fillMaxWidth().height(150.dp))
 
-            LazyRow(Modifier.fillMaxWidth().background(Surf).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp)) {
-                item { ToolBtn(Icons.Default.AddPhotoAlternate, "Impor", true, importMedia) }
-                item { ToolBtn(Icons.Default.ContentCut, "Split", clips.isNotEmpty(), vm::split) }
-                item { ToolBtn(Icons.Default.Crop, "Trim", selected != null) { showTrim = !showTrim } }
-                item { ToolBtn(Icons.Default.ContentCopy, "Duplikat", selected != null, vm::duplicate) }
-                item { ToolBtn(Icons.Default.Delete, "Hapus", selected != null, vm::delete) }
-                item { ToolBtn(Icons.Default.ChevronLeft, "Geser ←", selected != null) { vm.move(-1) } }
-                item { ToolBtn(Icons.Default.ChevronRight, "Geser →", selected != null) { vm.move(1) } }
-                item { ToolBtn(Icons.AutoMirrored.Filled.Undo, "Undo", s.canUndo, vm::undo) }
-                item { ToolBtn(Icons.AutoMirrored.Filled.Redo, "Redo", s.canRedo, vm::redo) }
-            }
-            LazyRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp)) {
-                items(comingSoon) { (name, phase) ->
+                items(Tab.entries.size) { i ->
+                    val t = Tab.entries[i]
+                    FilterChip(tab == t, { tab = t }, { Text(t.label) })
+                }
+                items(later.size) { i ->
+                    val (name, phase) = later[i]
                     AssistChip({ scope.launch { snack.showSnackbar("$name belum tersedia ($phase)") } }, { Text(name) },
                         colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.onSurfaceVariant))
                 }
             }
+
+            Column(Modifier.fillMaxWidth().heightIn(max = 230.dp).background(Surf).verticalScroll(rememberScrollState())) {
+                when (tab) {
+                    Tab.EDIT -> {
+                        EditPanel(vm, s, importMedia) { showTrim = !showTrim }
+                        if (showTrim && selClip != null) {
+                            var range by remember(selClip.id, selClip.inMs, selClip.outMs) {
+                                mutableStateOf(selClip.inMs.toFloat()..selClip.outMs.toFloat())
+                            }
+                            Column(Modifier.fillMaxWidth().background(SurfHigh).padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                Text("Trim: ${formatTime(range.start.toLong())} – ${formatTime(range.endInclusive.toLong())} " +
+                                    "(${formatTime((range.endInclusive - range.start).toLong())})", fontSize = 12.sp)
+                                RangeSlider(range, { range = it }, valueRange = 0f..selClip.sourceDurationMs.toFloat(),
+                                    onValueChangeFinished = { vm.trim(selClip.id, range.start.toLong(), range.endInclusive.toLong()) })
+                            }
+                        }
+                    }
+                    Tab.AUDIO -> AudioPanel(vm, s, { pickAudio.launch(arrayOf("audio/*")) }, { showVoice = true }, soon)
+                    Tab.TEXT -> TextPanel(vm, s, { pickFont.launch(arrayOf("*/*")) }, soon)
+                    Tab.CAPTION -> CaptionPanel(vm, s, { pickSubs.launch(arrayOf("*/*")) },
+                        { saveSrt.launch("caption.srt") }, { saveVtt.launch("caption.vtt") }, soon)
+                    Tab.CANVAS -> CanvasPanel(vm, s, showSafe, { showSafe = it }, soon)
+                }
+            }
         }
     }
-}
 
-@Composable
-private fun ToolBtn(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    val c = if (enabled) MaterialTheme.colorScheme.onSurface else Color(0xFF555566)
-    Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = if (enabled) Cyan else c); Text(label, fontSize = 11.sp, color = c)
-    }
+    if (showVoice) VoiceOverDialog(
+        initialStartMs = s.playheadMs,
+        onPlay = { if (vm.state.value.playheadMs >= total - 50) seek(0); player.play() },
+        onPause = { player.pause() }, onSeek = seek,
+        onDone = { f, st -> vm.addVoice(f, st); showVoice = false },
+        onDismiss = { showVoice = false },
+    )
 }

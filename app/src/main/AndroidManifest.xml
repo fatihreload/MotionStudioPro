@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Tahap 1 memakai Photo Picker: tidak perlu izin baca media. Izin mikrofon baru ditambahkan di Tahap 2 (Voice Over). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:name=".MotionApp"
         android:label="Motion Studio Pro"

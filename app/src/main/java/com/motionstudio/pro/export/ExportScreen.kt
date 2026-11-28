@@ -42,7 +42,7 @@ fun ExportScreen(id: String, onBack: () -> Unit, vm: ExportViewModel = viewModel
                 Switch(vm.h265, { vm.h265 = it }, enabled = !running)
             }
             Text("Perkiraan ukuran: ${formatSize(vm.estimateBytes())}  •  ${vm.bitrate() / 1000} kbps", color = Cyan)
-            Text("2K/4K, pilihan FPS, dan audio-only menyusul di tahap berikutnya.",
+            Text("Canvas, teks/caption, dan audio ikut dirender. 2K/4K, pilihan FPS, dan audio-only menyusul.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             when (val s = state) {
@@ -50,7 +50,7 @@ fun ExportScreen(id: String, onBack: () -> Unit, vm: ExportViewModel = viewModel
                     colors = ButtonDefaults.buttonColors(containerColor = Purple)) { Text("Mulai ekspor") }
                 is ExportState.Running -> {
                     LinearProgressIndicator(progress = { s.progress }, Modifier.fillMaxWidth(), color = Cyan)
-                    Text("Merender… ${(s.progress * 100).toInt()}%")
+                    Text("${s.label}… ${(s.progress * 100).toInt()}%")
                     OutlinedButton({ vm.cancel() }) { Text("Batal") }
                 }
                 is ExportState.Done -> {

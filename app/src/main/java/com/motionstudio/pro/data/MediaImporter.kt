@@ -12,6 +12,26 @@ object MediaImporter {
     const val IMAGE_DEFAULT_MS = 3000L
     const val IMAGE_MAX_MS = 60_000L
 
+    fun importAudio(ctx: Context, uri: Uri): AudioClip? {
+        try {
+            val cr = ctx.contentResolver
+            try { cr.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            val mime = cr.getType(uri) ?: return null
+            if (!mime.startsWith("audio/") && mime != "application/ogg") return null
+            var name = "Audio"
+            cr.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) { val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME); if (n >= 0) name = c.getString(n) ?: name }
+            }
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(ctx, uri)
+                val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: return null
+                if (dur <= 0) return null
+                return AudioClip(UUID.randomUUID().toString(), uri.toString(), name, "music", dur, 0, dur, 0)
+            } finally { r.release() }
+        } catch (_: Exception) { return null }
+    }
+
     /** Mengembalikan null bila file tidak didukung atau tidak bisa dibaca. Panggil dari thread IO. */
     fun import(ctx: Context, uri: Uri): Clip? {
         try {

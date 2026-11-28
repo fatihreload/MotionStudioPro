@@ -1,4 +1,4 @@
-# Motion Studio Pro — Tahap 1 (Fondasi)
+# Motion Studio Pro — Tahap 1–2
 
 ## Cara menjalankan
 1. Buka folder ini di Android Studio (Koala 2024.1+ / JDK 17). Biarkan Gradle sync (jika diminta membuat wrapper, setujui).
@@ -26,3 +26,13 @@ Audio, teks, caption, voice over, canvas (T2) · efek, filter, adjust, transisi,
 2. Buka tab **Actions** → workflow **Build APK** (jalan otomatis saat push, atau klik *Run workflow*).
 3. Setelah hijau, unduh artifact **MotionStudioPro-debug-apk** → ekstrak → install APK di HP.
 4. Jika merah, buka log langkah "Build debug APK" dan kirim error-nya.
+
+
+## Tahap 2 (audio, teks, caption, voice over, canvas)
+Berfungsi: impor musik + waveform, volume/fade/trim/split audio, volume klip video, Voice Over (countdown, waveform, jeda/lanjut/ulang, gain),
+teks (font sistem + impor TTF/OTF, ukuran/warna/opacity/align/spasi/outline/shadow/glow/latar, animasi masuk/keluar, template, seret di preview),
+caption manual + editor timing + impor/ekspor SRT & VTT + 5 gaya, canvas (16:9, 9:16, 1:1, 4:5, 3:4, custom, fit/fill, safe area),
+ekspor dengan campuran audio, teks/caption terbakar ke video, dan rasio canvas.
+
+Belum tersedia: auto caption (speech-to-text), karaoke/highlight kata, musik/SFX bawaan, ducking, pitch & speed audio, stereo/mono/balance,
+noise removal, text-to-speech, gradient teks, background canvas (warna/blur/gambar), reposition/rotate di canvas.
