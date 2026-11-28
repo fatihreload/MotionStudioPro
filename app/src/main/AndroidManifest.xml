@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Tahap 1 memakai Photo Picker: tidak perlu izin baca media. Izin mikrofon baru ditambahkan di Tahap 2 (Voice Over). -->
+    <application
+        android:name=".MotionApp"
+        android:label="Motion Studio Pro"
+        android:theme="@style/Theme.Motion"
+        android:allowBackup="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
