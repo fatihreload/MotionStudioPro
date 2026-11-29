@@ -25,25 +25,10 @@ data class Clip(
     val height: Int,
     val sizeBytes: Long,
     val volume: Float = 1f,
+    val fx: ClipFx = ClipFx(),
 ) {
     val durationMs: Long get() = outMs - inMs
 }
-
-@Serializable
-data class Project(
-    val id: String,
-    val name: String,
-    val clips: List<Clip> = emptyList(),
-    val updatedAt: Long = 0L,
-    val audio: List<AudioClip> = emptyList(),
-    val texts: List<TextClip> = emptyList(),
-    val canvas: CanvasSpec = CanvasSpec(),
-) {
-    val durationMs: Long get() = clips.sumOf { it.durationMs }
-    fun hasId(id: String) = clips.any { it.id == id } || audio.any { it.id == id } || texts.any { it.id == id }
-}
-
-fun canvasAspect(p: Project): Float = p.canvas.ratio
 
 @Serializable enum class AudioKind { MUSIC, VOICE }
 
@@ -82,6 +67,19 @@ data class TextClip(
 data class CanvasSpec(val ratioW: Int = 16, val ratioH: Int = 9, val fill: Boolean = false) {
     val ratio: Float get() = ratioW.toFloat() / ratioH
     val label: String get() = "$ratioW:$ratioH"
+}
+
+@Serializable
+data class Project(
+    val id: String,
+    val name: String,
+    val clips: List<Clip> = emptyList(),
+    val updatedAt: Long = 0L,
+    val audio: List<AudioClip> = emptyList(),
+    val texts: List<TextClip> = emptyList(),
+    val canvas: CanvasSpec = CanvasSpec(),
+) {
+    val durationMs: Long get() = clips.sumOf { it.durationMs }
 }
 
 data class ProjectSummary(

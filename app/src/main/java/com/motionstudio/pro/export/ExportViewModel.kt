@@ -24,7 +24,10 @@ import android.graphics.Canvas
 import com.google.common.collect.ImmutableList
 import com.motionstudio.pro.data.AudioMixer
 import com.motionstudio.pro.data.FontStore
+import com.motionstudio.pro.editor.ClipFxEffect
 import com.motionstudio.pro.editor.TextRenderer
+import com.motionstudio.pro.editor.exportResolver
+import com.motionstudio.pro.data.FxResolver
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -76,7 +79,7 @@ class ExportViewModel(app: Application) : AndroidViewModel(app) {
         return (base * quality.factor * if (h265) 0.7f else 1f).toInt()
     }
 
-    fun estimateBytes(): Long = ((bitrate() + 128_000L) * ((project?.durationMs ?: 0L) / 1000.0) / 8).toLong()
+    fun estimateBytes(): Long = ((bitrate() + 128_000L) * ((project?.durationMs ?: 0) / 1000.0) / 8).toLong()
 
     private fun outSize(p: Project): Pair<Int, Int> {
         val r = p.canvas.ratio
@@ -112,15 +115,18 @@ class ExportViewModel(app: Application) : AndroidViewModel(app) {
     private fun render(p: Project, w: Int, h: Int, wav: File?, ts: Long) {
         val ctx = getApplication<Application>()
         val layout = if (p.canvas.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
-        val effects = Effects(emptyList(), listOf(Presentation.createForWidthAndHeight(w, h, layout)))
-        val items = p.clips.map { c ->
+        val pres = Presentation.createForWidthAndHeight(w, h, layout)
+        val items = p.clips.mapIndexed { idx, c ->
             val mi = MediaItem.Builder().setUri(c.uri).apply {
                 if (c.type == ClipType.VIDEO) setClippingConfiguration(
                     MediaItem.ClippingConfiguration.Builder().setStartPositionMs(c.inMs).setEndPositionMs(c.outMs).build())
             }.build()
             EditedMediaItem.Builder(mi).apply {
                 if (c.type == ClipType.IMAGE) { setDurationUs(c.durationMs * 1000); setFrameRate(30) }
-                setEffects(effects)
+                val vfx = mutableListOf<androidx.media3.common.Effect>()
+                if (FxResolver.needsShader(p.clips, idx)) vfx += ClipFxEffect { exportResolver(p.clips, idx) }
+                vfx += pres
+                setEffects(Effects(emptyList(), vfx))
                 if (wav != null) setRemoveAudio(true)
             }.build()
         }

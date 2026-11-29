@@ -40,11 +40,12 @@ fun ToolBtn(icon: ImageVector, label: String, enabled: Boolean = true, onClick: 
 
 @Composable
 fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, text: String,
-                  onChange: (Float) -> Unit, onDone: () -> Unit) {
+                  onChange: (Float) -> Unit, onDone: () -> Unit, onReset: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, fontSize = 12.sp, modifier = Modifier.width(78.dp))
         Slider(value.coerceIn(range), onChange, Modifier.weight(1f).height(32.dp), valueRange = range, onValueChangeFinished = onDone)
         Text(text, fontSize = 11.sp, modifier = Modifier.width(46.dp))
+        if (onReset != null) IconButton(onReset, Modifier.size(28.dp)) { Icon(Icons.Default.Refresh, "Reset", Modifier.size(16.dp)) }
     }
 }
 

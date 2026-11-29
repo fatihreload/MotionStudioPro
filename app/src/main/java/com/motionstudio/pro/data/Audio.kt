@@ -173,7 +173,7 @@ object AudioImporter {
             val peaks = mutableListOf<Int>()
             val n = AudioDecoder.decodeToPcm(ctx, uri, 0, dur, null, peaks)
             if (n <= 0) null
-            else AudioClip(id = UUID.randomUUID().toString(), uri = uri.toString(), name = name, kind = kind, startMs = startMs, sourceDurationMs = dur, inMs = 0, outMs = dur, peaks = peaks)
+            else AudioClip(UUID.randomUUID().toString(), uri.toString(), name, kind, startMs, dur, 0, dur, peaks = peaks)
         }
     } catch (_: Exception) { null }
 }

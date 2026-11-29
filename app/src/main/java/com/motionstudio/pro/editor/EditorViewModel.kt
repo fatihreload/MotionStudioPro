@@ -9,6 +9,7 @@ import com.motionstudio.pro.MotionApp
 import com.motionstudio.pro.data.*
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -197,7 +198,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     if (ph > start && ph < end) {
                         val cut = c.inMs + (ph - start)
                         if (cut - c.inMs < MIN || c.outMs - cut < MIN) { msg("Potongan terlalu pendek"); return }
-                        val a = c.copy(outMs = cut); val b = c.copy(id = newId(), inMs = cut)
+                        val a = c.copy(outMs = cut, fx = c.fx.copy(transition = Transition()))
+                        val shift = a.durationMs
+                        val b = c.copy(id = newId(), inMs = cut,
+                            fx = c.fx.copy(keys = c.fx.keys.mapValues { (_, l) -> l.map { k -> k.copy(tMs = k.tMs - shift) } }))
                         commit(p.copy(clips = p.clips.take(i) + a + b + p.clips.drop(i + 1)), Sel(SelKind.CLIP, a.id)); return
                     }
                     start = end
@@ -346,6 +350,69 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val f = withContext(Dispatchers.IO) { FontStore.import(getApplication(), uri) }
             msg(if (f != null) "Font \"${f.label}\" ditambahkan" else "Font tidak valid (harus .ttf / .otf)")
         }
+    }
+
+    // ---------- efek / filter / adjust / transisi / keyframe ----------
+    fun updateFx(id: String, f: (ClipFx) -> ClipFx) =
+        live { p -> p.copy(clips = p.clips.map { if (it.id == id) it.copy(fx = f(it.fx)) else it }) }
+    fun commitFx(id: String, f: (ClipFx) -> ClipFx) =
+        mutate { p -> p.copy(clips = p.clips.map { if (it.id == id) it.copy(fx = f(it.fx)) else it }) }
+
+    fun addEffect(clipId: String, type: String) {
+        val c = project?.clips?.firstOrNull { it.id == clipId } ?: return
+        if (c.fx.effects.size >= 4) { msg("Maksimal 4 efek per klip"); return }
+        commitFx(clipId) { it.copy(effects = it.effects + FxSlot(newId(), type)) }
+    }
+    fun updateSlot(clipId: String, slotId: String, f: (FxSlot) -> FxSlot) =
+        updateFx(clipId) { fx -> fx.copy(effects = fx.effects.map { if (it.id == slotId) f(it) else it }) }
+    fun removeSlot(clipId: String, slotId: String) =
+        commitFx(clipId) { fx -> fx.copy(effects = fx.effects.filter { it.id != slotId }, keys = fx.keys - "fx:$slotId") }
+
+    /** Salin satu bagian pengaturan (adjust/filter/effects/transition) dari klip sumber ke semua klip. */
+    fun applyAll(srcId: String, part: String) = mutate { p ->
+        val src = p.clips.firstOrNull { it.id == srcId } ?: return@mutate p
+        p.copy(clips = p.clips.map { c ->
+            c.copy(fx = when (part) {
+                "adjust" -> c.fx.copy(adjust = src.fx.adjust)
+                "filter" -> c.fx.copy(filter = src.fx.filter)
+                "effects" -> c.fx.copy(effects = src.fx.effects.map { it.copy(id = newId()) })
+                "transition" -> c.fx.copy(transition = src.fx.transition)
+                else -> c.fx
+            })
+        })
+    }
+
+    private fun favFile() = File(getApplication<Application>().filesDir, "filter_favs.txt")
+    fun favorites(): Set<String> = try { favFile().readLines().filter { it.isNotBlank() }.toSet() } catch (_: Exception) { emptySet() }
+    fun toggleFav(id: String): Set<String> {
+        val s = favorites().toMutableSet()
+        if (!s.add(id)) s.remove(id)
+        try { favFile().writeText(s.joinToString("\n")) } catch (_: Exception) {}
+        return s
+    }
+
+    private fun mapKeys(clipId: String, key: String, f: (List<Keyframe>) -> List<Keyframe>): (Project) -> Project = { p ->
+        p.copy(clips = p.clips.map { c ->
+            if (c.id != clipId) c else {
+                val nl = f(c.fx.keys[key] ?: emptyList()).sortedBy { it.tMs }
+                c.copy(fx = c.fx.copy(keys = if (nl.isEmpty()) c.fx.keys - key else c.fx.keys + (key to nl)))
+            }
+        })
+    }
+    fun toggleKey(clipId: String, key: String, t: Long, v: Float) = mutate(mapKeys(clipId, key) { l ->
+        val i = l.indexOfFirst { abs(it.tMs - t) <= 60 }
+        if (i >= 0) l.filterIndexed { j, _ -> j != i } else l + Keyframe(t, v)
+    })
+    fun setKey(clipId: String, key: String, t: Long, v: Float) = live(mapKeys(clipId, key) { l ->
+        val i = l.indexOfFirst { abs(it.tMs - t) <= 60 }
+        if (i >= 0) l.mapIndexed { j, k -> if (j == i) k.copy(v = v) else k } else l + Keyframe(t, v)
+    })
+    fun editKey(clipId: String, key: String, t: Long, isLive: Boolean, f: (Keyframe) -> Keyframe) {
+        val tr = mapKeys(clipId, key) { l ->
+            val i = l.indexOfFirst { abs(it.tMs - t) <= 60 }
+            l.mapIndexed { j, k -> if (j == i) f(k) else k }
+        }
+        if (isLive) live(tr) else mutate(tr)
     }
 
     // ---------- canvas ----------

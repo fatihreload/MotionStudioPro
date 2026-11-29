@@ -36,3 +36,15 @@ ekspor dengan campuran audio, teks/caption terbakar ke video, dan rasio canvas.
 
 Belum tersedia: auto caption (speech-to-text), karaoke/highlight kata, musik/SFX bawaan, ducking, pitch & speed audio, stereo/mono/balance,
 noise removal, text-to-speech, gradient teks, background canvas (warna/blur/gambar), reposition/rotate di canvas.
+
+
+## Tahap 3 (efek, filter, adjustment, transisi, keyframe)
+Semua dirender oleh satu shader GPU (Media3 GlEffect) yang sama untuk preview dan ekspor.
+Berfungsi: ~30 efek (glitch, VHS, glow, blur, shake, pixel, partikel, 3D, dll; maks 4 per klip, intensity/speed/size/opacity),
+~28 filter dengan slider 0–100%, favorit dan terapkan-ke-semua, adjustment (exposure, brightness, contrast, saturation, highlights, shadows,
+whites, blacks, temperature, tint, vibrance, hue, sharpness, vignette, grain, fade) dengan reset per parameter + bandingkan sebelum/sesudah,
+transisi per klip (durasi, arah, intensitas, pratinjau), keyframe posisi/skala/rotasi/opacity/brightness/contrast/saturation/intensitas
+filter & efek dengan easing (linear, in, out, in-out, bezier) dan penanda ◆ di timeline.
+
+Catatan jujur: transisi berjalan "keluar-masuk" di batas klip (tanpa tumpang tindih), jadi crossfade/dissolve penuh dan 3D cube asli belum ada.
+Belum tersedia: histogram, RGB curves, color wheels, HSL, clarity, dehaze, AI background, keyframe untuk volume/teks/mask.

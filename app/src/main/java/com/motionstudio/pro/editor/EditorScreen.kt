@@ -25,7 +25,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -75,10 +75,12 @@ private fun clipAt(clips: List<Clip>, ms: Long): Clip? {
     return clips.lastOrNull()
 }
 
-private enum class Tab(val label: String) { EDIT("Edit"), AUDIO("Audio"), TEXT("Teks"), CAPTION("Caption"), CANVAS("Canvas") }
+private enum class Tab(val label: String) {
+    EDIT("Edit"), AUDIO("Audio"), TEXT("Teks"), CAPTION("Caption"), CANVAS("Canvas"),
+    FX("Efek"), FILTER("Filter"), ADJUST("Adjust"), TRANSITION("Transisi"), KEYFRAME("Keyframe")
+}
 
-private val later = listOf("Efek" to "Tahap 3", "Filter" to "Tahap 3", "Adjust" to "Tahap 3", "Transisi" to "Tahap 3",
-    "Keyframe" to "Tahap 3", "Chroma Key" to "Tahap 4", "Mask" to "Tahap 4", "Tracking" to "Tahap 4", "AI" to "Tahap 4")
+private val later = listOf("Chroma Key" to "Tahap 4", "Mask" to "Tahap 4", "Tracking" to "Tahap 4", "AI" to "Tahap 4")
 
 @Composable
 fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm: EditorViewModel = viewModel()) {
@@ -98,11 +100,28 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
     LaunchedEffect(id) { vm.load(id) }
     LaunchedEffect(s.message) { s.message?.let { snack.showSnackbar(it); vm.consumeMessage() } }
 
+    val fxSrc = remember { PreviewFxSource() }
+    var before by remember { mutableStateOf(false) }
+    var fxFailed by remember { mutableStateOf(false) }
+    val needFx = !fxFailed && clips.indices.any { FxResolver.needsShader(clips, it) }
+    val needFxState = rememberUpdatedState(needFx)
+    var stopAt by remember { mutableLongStateOf(-1L) }
+    SideEffect { fxSrc.clips = clips; fxSrc.timeMs = s.playheadMs; fxSrc.enabled = !before }
     val player = remember { ExoPlayer.Builder(ctx).build() }
     val audioPrev = remember { AudioPreview(ctx) }
     var isPlaying by remember { mutableStateOf(false) }
     DisposableEffect(player) {
-        val l = object : Player.Listener { override fun onIsPlayingChanged(p: Boolean) { isPlaying = p } }
+        val l = object : Player.Listener {
+            override fun onIsPlayingChanged(p: Boolean) { isPlaying = p }
+            override fun onPlayerError(error: PlaybackException) {
+                if (needFxState.value) {
+                    fxFailed = true
+                    player.setVideoEffects(emptyList())
+                    player.prepare()
+                    vm.msg("Efek GPU gagal di preview (${error.errorCodeName}); preview ditampilkan tanpa efek.")
+                }
+            }
+        }
         player.addListener(l)
         onDispose { player.removeListener(l); player.release(); audioPrev.release() }
     }
@@ -112,13 +131,24 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
         lifecycle.addObserver(o); onDispose { lifecycle.removeObserver(o); vm.flush() }
     }
 
-    LaunchedEffect(clips) {
+    val mediaKey = clips.map { Triple(it.id, it.uri, it.inMs to it.outMs) }
+    LaunchedEffect(mediaKey) {
         if (clips.isEmpty()) player.clearMediaItems()
         else { player.setMediaItems(clips.map { it.toMediaItem() }); player.prepare(); seekGlobal(player, clips, vm.state.value.playheadMs) }
     }
     LaunchedEffect(audio) { audioPrev.sync(audio) }
+    LaunchedEffect(needFx) { player.setVideoEffects(if (needFx) listOf(ClipFxEffect { previewResolver(fxSrc) }) else emptyList()) }
+    val fxKey = clips.map { it.fx }
+    LaunchedEffect(fxKey, before) {
+        if (!isPlaying && clips.isNotEmpty()) { delay(60); seekGlobal(player, clips, vm.state.value.playheadMs) }
+    }
     LaunchedEffect(isPlaying, clips) {
-        while (isPlaying) { vm.setPlayhead(globalPos(player, clips)); delay(33) }
+        while (isPlaying) {
+            val ph = globalPos(player, clips)
+            vm.setPlayhead(ph)
+            if (stopAt >= 0 && ph >= stopAt) { player.pause(); stopAt = -1L }
+            delay(33)
+        }
     }
     LaunchedEffect(s.playheadMs, isPlaying, audio, clips) {
         audioPrev.update(audio, s.playheadMs, isPlaying)
@@ -152,6 +182,20 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
     val importMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val seek = { ms: Long -> vm.setPlayhead(ms); seekGlobal(player, clips, ms) }
     val resolver = remember(ctx) { FontStore.resolver(ctx) }
+
+    val tClip = selClip ?: FxResolver.locate(clips, s.playheadMs)?.let { clips[it.first] }
+    val tStart = if (tClip != null) clips.takeWhile { it.id != tClip.id }.sumOf { it.durationMs } else 0L
+    val tLocal = (s.playheadMs - tStart).coerceIn(0, tClip?.durationMs ?: 0L)
+    val previewTransition = {
+        if (tClip != null) {
+            val boundary = tStart + tClip.durationMs
+            val half = tClip.fx.transition.durationMs / 2
+            seek((boundary - half - 300).coerceAtLeast(0))
+            stopAt = (boundary + half + 300).coerceAtMost(total)
+            player.play()
+        }
+        Unit
+    }
 
     Scaffold(containerColor = Bg, snackbarHost = { SnackbarHost(snack) }) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -246,6 +290,11 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                     Tab.CAPTION -> CaptionPanel(vm, s, { pickSubs.launch(arrayOf("*/*")) },
                         { saveSrt.launch("caption.srt") }, { saveVtt.launch("caption.vtt") }, soon)
                     Tab.CANVAS -> CanvasPanel(vm, s, showSafe, { showSafe = it }, soon)
+                    Tab.FX -> EffectsPanel(vm, tClip, tLocal)
+                    Tab.FILTER -> FilterPanel(vm, tClip)
+                    Tab.ADJUST -> AdjustPanel(vm, tClip, before, { before = it }, soon)
+                    Tab.TRANSITION -> TransitionPanel(vm, tClip, tClip != null && tClip.id == clips.lastOrNull()?.id, previewTransition, soon)
+                    Tab.KEYFRAME -> KeyframePanel(vm, tClip, s.playheadMs, tStart)
                 }
             }
         }

@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +78,22 @@ fun Timeline(
                             .clickable { onSelect(Sel(SelKind.CLIP, c.id)) },
                     ) {
                         ClipThumb(c, Modifier.fillMaxSize(), frameMs = c.inMs)
+                        val keyTimes = c.fx.keys.values.flatten().map { it.tMs }.distinct()
+                        if (keyTimes.isNotEmpty()) Canvas(Modifier.fillMaxSize()) {
+                            keyTimes.forEach { kt ->
+                                val x = kt.toFloat() / c.durationMs.coerceAtLeast(1) * size.width
+                                val y = size.height - 9f
+                                val d = Path().apply { moveTo(x, y - 6f); lineTo(x + 6f, y); lineTo(x, y + 6f); lineTo(x - 6f, y); close() }
+                                drawPath(d, Cyan)
+                            }
+                        }
+                        val badge = buildString {
+                            if (c.fx.filter.id != "none") append("✦")
+                            if (c.fx.effects.isNotEmpty()) append("fx")
+                            if (c.fx.transition.type != "NONE") append("⇄")
+                        }
+                        if (badge.isNotEmpty()) Text(badge, fontSize = 10.sp, color = Color.White,
+                            modifier = Modifier.align(Alignment.TopEnd).background(Purple.copy(alpha = 0.8f)).padding(horizontal = 3.dp))
                         Text(formatTime(c.durationMs), fontSize = 10.sp, color = Color.White,
                             modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 4.dp))
                     }
