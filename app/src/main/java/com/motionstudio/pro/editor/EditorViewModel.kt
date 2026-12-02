@@ -54,6 +54,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = (app as MotionApp).repo
     private val _state = MutableStateFlow(EditorState())
     val state: StateFlow<EditorState> = _state.asStateFlow()
+    /** Tugas analisis berjalan (nama, progres 0..1) — tracking, scene detection, stabilisasi, reframe. */
+    val task = MutableStateFlow<Pair<String, Float>?>(null)
+    var taskJob: Job? = null
+    fun cancelTask() { taskJob?.cancel(); task.value = null }
 
     private val undo = ArrayDeque<Project>()
     private val redo = ArrayDeque<Project>()
@@ -159,7 +163,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         val c = p.clips.firstOrNull { it.id == id } ?: return
         val i = inMs.coerceIn(0, c.sourceDurationMs); val o = outMs.coerceIn(0, c.sourceDurationMs)
         if (o - i < MIN || (i == c.inMs && o == c.outMs)) return
-        commit(p.copy(clips = p.clips.map { if (it.id == id) it.copy(inMs = i, outMs = o) else it }))
+        commit(p.copy(clips = p.clips.map { if (it.id == id) it.copy(inMs = i, outMs = o, ramp = Spd.subRamp(it, i, o)) else it }))
     }
 
     fun setClipVolume(id: String, v: Float) = live { p -> p.copy(clips = p.clips.map { if (it.id == id) it.copy(volume = v) else it }) }
@@ -196,11 +200,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 for ((i, c) in p.clips.withIndex()) {
                     val end = start + c.durationMs
                     if (ph > start && ph < end) {
-                        val cut = c.inMs + (ph - start)
+                        val cut = c.inMs + Spd.outToSrc(c, ph - start)
                         if (cut - c.inMs < MIN || c.outMs - cut < MIN) { msg("Potongan terlalu pendek"); return }
-                        val a = c.copy(outMs = cut, fx = c.fx.copy(transition = Transition()))
+                        val a = c.copy(outMs = cut, ramp = Spd.subRamp(c, c.inMs, cut), fx = c.fx.copy(transition = Transition()))
                         val shift = a.durationMs
-                        val b = c.copy(id = newId(), inMs = cut,
+                        val b = c.copy(id = newId(), inMs = cut, ramp = Spd.subRamp(c, cut, c.outMs),
                             fx = c.fx.copy(keys = c.fx.keys.mapValues { (_, l) -> l.map { k -> k.copy(tMs = k.tMs - shift) } }))
                         commit(p.copy(clips = p.clips.take(i) + a + b + p.clips.drop(i + 1)), Sel(SelKind.CLIP, a.id)); return
                     }

@@ -29,12 +29,12 @@ fun previewResolver(src: PreviewFxSource): (Long) -> FrameUniforms = { _ ->
 }
 
 /** Ekspor: waktu lokal klip dihitung dari frame pertama (baseline), lalu ditambah offset klip pada timeline. */
-fun exportResolver(clips: List<Clip>, index: Int): (Long) -> FrameUniforms {
+fun exportResolver(clips: List<Clip>, index: Int, offsetMs: Long = 0): (Long) -> FrameUniforms {
     var base = -1L
     val start = clips.take(index).sumOf { it.durationMs }
     return { pts ->
         if (base < 0) base = pts
-        FxResolver.resolve(clips, index, ((pts - base) / 1000).coerceAtLeast(0), start, true)
+        FxResolver.resolve(clips, index, ((pts - base) / 1000).coerceAtLeast(0) + offsetMs, start, true)
     }
 }
 
@@ -59,8 +59,13 @@ class FxShaderProgram(private val resolve: (Long) -> FrameUniforms) : BaseGlShad
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
         try {
             val u = resolve(presentationTimeUs)
+            val bgId = if (u.bgMode > 1.5) ensureBg(u.bgUri) else 0
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            if (bgId != 0) program.setSamplerTexIdUniform("uBgTex", bgId, 1)
+            f1("uKeyOn", u.keyOn); fn("uKey", u.key); fn("uKeyP", u.keyP)
+            f1("uBgMode", if (u.bgMode > 1.5 && bgId == 0) 0f else u.bgMode); fn("uBg", u.bg)
+            fn("uMk", u.mk); fn("uMkS", u.mkS); fn("uMkO", u.mkO); fn("uPoly", u.poly)
             fn("uRes", floatArrayOf(w.toFloat(), h.toFloat()))
             f1("uTime", u.time); fn("uXf", u.xf); f1("uOpacity", u.opacity)
             fn("uA1", u.a1); fn("uA2", u.a2); fn("uA3", u.a3); fn("uA4", u.a4)
@@ -72,8 +77,30 @@ class FxShaderProgram(private val resolve: (Long) -> FrameUniforms) : BaseGlShad
         } catch (e: GlUtil.GlException) { throw VideoFrameProcessingException(e, presentationTimeUs) }
     }
 
+    private var bgTex = 0
+    private var bgKey: String? = null
+
+    /** Membuat tekstur latar foto (cache per URI) di thread GL. */
+    private fun ensureBg(uri: String?): Int {
+        if (uri == null) return 0
+        if (uri == bgKey && bgTex != 0) return bgTex
+        val bmp = BgBitmaps.load(uri) ?: return 0
+        if (bgTex == 0) { val t = IntArray(1); GLES20.glGenTextures(1, t, 0); bgTex = t[0] }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + 1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        bgKey = uri
+        return bgTex
+    }
+
     override fun release() {
         super.release()
+        if (bgTex != 0) { try { GLES20.glDeleteTextures(1, intArrayOf(bgTex), 0) } catch (_: Exception) {}; bgTex = 0 }
         try { program.delete() } catch (_: Exception) {}
     }
 
@@ -166,6 +193,47 @@ uniform float uTr_2;
 uniform float uTr_3;
 #define uTr vec4(uTr_0,uTr_1,uTr_2,uTr_3)
 uniform float uTrAxis;
+uniform float uKeyOn;
+uniform float uKey_0;
+uniform float uKey_1;
+uniform float uKey_2;
+#define uKeyC vec3(uKey_0,uKey_1,uKey_2)
+uniform float uKeyP_0;
+uniform float uKeyP_1;
+uniform float uKeyP_2;
+uniform float uKeyP_3;
+uniform float uBgMode;
+uniform float uBg_0;
+uniform float uBg_1;
+uniform float uBg_2;
+uniform sampler2D uBgTex;
+uniform float uMk_0;
+uniform float uMk_1;
+uniform float uMk_2;
+uniform float uMk_3;
+uniform float uMkS_0;
+uniform float uMkS_1;
+uniform float uMkS_2;
+uniform float uMkS_3;
+uniform float uMkO_0;
+uniform float uMkO_1;
+uniform float uMkO_2;
+uniform float uPoly_0;
+uniform float uPoly_1;
+uniform float uPoly_2;
+uniform float uPoly_3;
+uniform float uPoly_4;
+uniform float uPoly_5;
+uniform float uPoly_6;
+uniform float uPoly_7;
+uniform float uPoly_8;
+uniform float uPoly_9;
+uniform float uPoly_10;
+uniform float uPoly_11;
+uniform float uPoly_12;
+uniform float uPoly_13;
+uniform float uPoly_14;
+uniform float uPoly_15;
 
 const float PI = 3.14159265;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -436,6 +504,89 @@ vec3 sampleScene() {
   return col;
 }
 
+vec2 cbcr(vec3 c) {
+  return vec2(-0.1687 * c.r - 0.3313 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4187 * c.g - 0.0813 * c.b);
+}
+
+float keyAlpha(vec3 c) {
+  float d = distance(cbcr(c), cbcr(uKeyC));
+  float a = smoothstep(uKeyP_0, uKeyP_0 + max(uKeyP_1, 0.001), d);
+  return mix(1.0, a, uKeyP_3);
+}
+
+vec3 despill(vec3 c, float a) {
+  float amt = uKeyP_2 * (1.0 - smoothstep(0.0, 1.0, a * 0.5 + 0.5 * step(0.999, a)));
+  amt = max(amt, uKeyP_2 * 0.35);
+  vec3 k = uKeyC;
+  if (k.g >= k.r && k.g >= k.b) {
+    c.g = mix(c.g, min(c.g, 0.5 * (c.r + c.b)), amt);
+  } else if (k.b >= k.r && k.b >= k.g) {
+    c.b = mix(c.b, min(c.b, 0.5 * (c.r + c.g)), amt);
+  } else {
+    c.r = mix(c.r, min(c.r, 0.5 * (c.g + c.b)), amt);
+  }
+  return c;
+}
+
+vec2 polyPt(int i) {
+  if (i == 0) return vec2(uPoly_0, uPoly_1);
+  if (i == 1) return vec2(uPoly_2, uPoly_3);
+  if (i == 2) return vec2(uPoly_4, uPoly_5);
+  if (i == 3) return vec2(uPoly_6, uPoly_7);
+  if (i == 4) return vec2(uPoly_8, uPoly_9);
+  if (i == 5) return vec2(uPoly_10, uPoly_11);
+  if (i == 6) return vec2(uPoly_12, uPoly_13);
+  return vec2(uPoly_14, uPoly_15);
+}
+
+float polyDist(vec2 p) {
+  float inside = 0.0;
+  float dmin = 10.0;
+  int n = int(uMkO_2 + 0.5);
+  vec2 prev = polyPt(n - 1);
+  for (int i = 0; i < 8; i++) {
+    if (i >= n) break;
+    vec2 cur = polyPt(i);
+    if (((cur.y > p.y) != (prev.y > p.y)) && (p.x < (prev.x - cur.x) * (p.y - cur.y) / (prev.y - cur.y + 0.000001) + cur.x)) {
+      inside = 1.0 - inside;
+    }
+    vec2 e = prev - cur;
+    vec2 w = p - cur;
+    float t = clamp(dot(w, e) / max(dot(e, e), 0.000001), 0.0, 1.0);
+    dmin = min(dmin, length(w - e * t));
+    prev = cur;
+  }
+  if (inside > 0.5) return -dmin;
+  return dmin;
+}
+
+float maskAlpha(vec2 uv, float aspect) {
+  float ty = uMk_0;
+  if (ty < 0.5) return 1.0;
+  vec2 p = uv - vec2(uMk_1, uMk_2);
+  p.x *= aspect;
+  float cs = cos(uMk_3);
+  float sn = sin(uMk_3);
+  p = vec2(cs * p.x + sn * p.y, -sn * p.x + cs * p.y);
+  vec2 hs = vec2(max(uMkS_0, 0.001) * 0.5 * aspect, max(uMkS_1, 0.001) * 0.5);
+  float d = 0.0;
+  if (ty < 1.5) {
+    vec2 q = abs(p) - hs;
+    d = max(q.x, q.y);
+  } else if (ty < 2.5) {
+    d = (length(p / hs) - 1.0) * min(hs.x, hs.y);
+  } else if (ty < 3.5) {
+    d = p.y;
+  } else {
+    d = polyDist(uv);
+  }
+  d -= uMkS_3 * 0.3;
+  float f = max(uMkS_2 * 0.3, 0.002);
+  float a = 1.0 - smoothstep(-f, f, d);
+  if (uMkO_1 > 0.5) a = 1.0 - a;
+  return mix(1.0, a, uMkO_0);
+}
+
 void main() {
   float aspect = uRes.x / uRes.y;
   vec2 p = vTexSamplingCoord - 0.5;
@@ -460,6 +611,12 @@ void main() {
   float inside = step(0.0, uvT.x) * step(uvT.x, 1.0) * step(0.0, uvT.y) * step(uvT.y, 1.0);
 
   vec3 c = sampleScene();
+  float keyA = 1.0;
+  if (uKeyOn > 0.5) {
+    keyA = keyAlpha(c);
+    c = despill(c, keyA);
+  }
+  float mkA = maskAlpha(uvT, aspect);
 
   if (abs(uA4.x) > 0.001) {
     vec2 px = 1.0 / uRes;
@@ -507,9 +664,37 @@ void main() {
 
   c *= 1.0 - uA4.y * smoothstep(0.25, 0.95, distance(vTexSamplingCoord, vec2(0.5))) * 1.1;
   c += (hash(vTexSamplingCoord * uRes + fract(uTime) * 89.0) - 0.5) * uA4.z * 0.35;
-  c *= inside * uOpacity;
+  float alphaF = inside * uOpacity * keyA * mkA;
+  vec3 bg = vec3(0.0);
+  if (uBgMode > 0.5 && uBgMode < 1.5) {
+    bg = vec3(uBg_0, uBg_1, uBg_2);
+  } else if (uBgMode > 1.5) {
+    bg = texture2D(uBgTex, vTexSamplingCoord).rgb;
+  }
+  c = mix(bg, clamp(c, 0.0, 1.0), alphaF);
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 """
+    }
+}
+
+/** Cache bitmap latar chroma key (foto), dikecilkan maksimal 1280 px. */
+object BgBitmaps {
+    private var key: String? = null
+    private var bmp: android.graphics.Bitmap? = null
+
+    @Synchronized
+    fun load(uri: String): android.graphics.Bitmap? {
+        if (uri == key && bmp != null) return bmp
+        return try {
+            val cr = com.motionstudio.pro.MotionApp.instance.contentResolver
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            cr.openInputStream(android.net.Uri.parse(uri))?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            var sample = 1
+            while (o.outWidth / sample > 1280) sample *= 2
+            val o2 = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            val b = cr.openInputStream(android.net.Uri.parse(uri))?.use { android.graphics.BitmapFactory.decodeStream(it, null, o2) }
+            key = uri; bmp = b; b
+        } catch (_: Exception) { null }
     }
 }

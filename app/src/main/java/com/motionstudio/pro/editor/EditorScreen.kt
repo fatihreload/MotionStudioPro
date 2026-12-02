@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
@@ -25,7 +26,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -46,28 +46,53 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.motionstudio.pro.data.*
 import com.motionstudio.pro.ui.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
-fun Clip.toMediaItem(): MediaItem = MediaItem.Builder().setUri(uri).apply {
-    if (type == ClipType.VIDEO) setClippingConfiguration(
-        MediaItem.ClippingConfiguration.Builder().setStartPositionMs(inMs).setEndPositionMs(outMs).build())
-    else setImageDurationMs(durationMs)
-}.build()
-
-private fun seekGlobal(player: ExoPlayer, clips: List<Clip>, ms: Long) {
-    var start = 0L
-    for ((i, c) in clips.withIndex()) {
-        if (ms < start + c.durationMs || i == clips.lastIndex) {
-            if (i < player.mediaItemCount) player.seekTo(i, (ms - start).coerceIn(0, c.durationMs)); return
-        }
-        start += c.durationMs
-    }
+/** Satu item playlist preview = satu segmen kecepatan konstan dari sebuah klip. */
+private class PItem(val clip: Clip, val a: Long, val b: Long, val speed: Float, val outStart: Long, val outDur: Long) {
+    fun toMediaItem(): MediaItem = MediaItem.Builder().setUri(clip.uri).apply {
+        if (clip.type == ClipType.VIDEO) setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clip.inMs + a).setEndPositionMs(clip.inMs + b).build())
+        else setImageDurationMs(outDur)
+    }.build()
+    val key: List<Any> get() = listOf(clip.id, clip.uri, a, b, outDur, speed)
 }
 
-private fun globalPos(player: ExoPlayer, clips: List<Clip>): Long {
-    val idx = player.currentMediaItemIndex.coerceIn(0, (clips.size - 1).coerceAtLeast(0))
-    return clips.take(idx).sumOf { it.durationMs } + player.currentPosition.coerceAtLeast(0)
+private fun buildItems(clips: List<Clip>): List<PItem> {
+    val out = ArrayList<PItem>(); var t = 0L
+    for (c in clips) {
+        if (c.type == ClipType.IMAGE) { out += PItem(c, 0, 0, 1f, t, c.durationMs); t += c.durationMs; continue }
+        var off = 0.0
+        for (sg in Spd.segs(c)) {
+            val d = (sg.b - sg.a) / sg.speed.toDouble()
+            out += PItem(c, sg.a, sg.b, sg.speed, t + off.toLong(), ((off + d).toLong() - off.toLong()).coerceAtLeast(1))
+            off += d
+        }
+        t += c.durationMs
+    }
+    return out
+}
+
+private fun seekGlobal(player: ExoPlayer, items: List<PItem>, ms: Long) {
+    if (items.isEmpty()) return
+    var idx = items.lastIndex
+    for ((i, pi) in items.withIndex()) if (ms < pi.outStart + pi.outDur) { idx = i; break }
+    val cur = items[idx]
+    val pos = if (cur.clip.type == ClipType.VIDEO) ((ms - cur.outStart) * cur.speed).toLong().coerceIn(0, (cur.b - cur.a).coerceAtLeast(0))
+    else (ms - cur.outStart).coerceIn(0, cur.outDur)
+    if (idx < player.mediaItemCount) { player.setPlaybackSpeed(cur.speed); player.seekTo(idx, pos) }
+}
+
+private fun globalPos(player: ExoPlayer, items: List<PItem>): Long {
+    if (items.isEmpty()) return 0L
+    val idx = player.currentMediaItemIndex.coerceIn(0, items.lastIndex)
+    val cur = items[idx]
+    if (player.playbackParameters.speed != cur.speed) player.setPlaybackSpeed(cur.speed)
+    val pos = player.currentPosition.coerceAtLeast(0)
+    return cur.outStart + (if (cur.clip.type == ClipType.VIDEO) (pos / cur.speed).toLong() else pos)
 }
 
 private fun clipAt(clips: List<Clip>, ms: Long): Clip? {
@@ -78,10 +103,11 @@ private fun clipAt(clips: List<Clip>, ms: Long): Clip? {
 
 private enum class Tab(val label: String) {
     EDIT("Edit"), AUDIO("Audio"), TEXT("Teks"), CAPTION("Caption"), CANVAS("Canvas"),
-    FX("Efek"), FILTER("Filter"), ADJUST("Adjust"), TRANSITION("Transisi"), KEYFRAME("Keyframe")
+    FX("Efek"), FILTER("Filter"), ADJUST("Adjust"), TRANSITION("Transisi"), KEYFRAME("Keyframe"),
+    CHROMA("Chroma"), MASK("Mask"), TRACK("Tracking"), SPEED("Kecepatan"), AI("AI")
 }
 
-private val later = listOf("Chroma Key" to "Tahap 4", "Mask" to "Tahap 4", "Tracking" to "Tahap 4", "AI" to "Tahap 4")
+private val later = emptyList<Pair<String, String>>()
 
 @Composable
 fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm: EditorViewModel = viewModel()) {
@@ -132,20 +158,21 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
         lifecycle.addObserver(o); onDispose { lifecycle.removeObserver(o); vm.flush() }
     }
 
-    val mediaKey = clips.map { Triple(it.id, it.uri, it.inMs to it.outMs) }
+    val pitems = remember(clips) { buildItems(clips) }
+    val mediaKey = pitems.map { it.key }
     LaunchedEffect(mediaKey) {
         if (clips.isEmpty()) player.clearMediaItems()
-        else { player.setMediaItems(clips.map { it.toMediaItem() }); player.prepare(); seekGlobal(player, clips, vm.state.value.playheadMs) }
+        else { player.setMediaItems(pitems.map { it.toMediaItem() }); player.prepare(); seekGlobal(player, pitems, vm.state.value.playheadMs) }
     }
     LaunchedEffect(audio) { audioPrev.sync(audio) }
     LaunchedEffect(needFx) { player.setVideoEffects(if (needFx) listOf(ClipFxEffect { previewResolver(fxSrc) }) else emptyList()) }
     val fxKey = clips.map { it.fx }
     LaunchedEffect(fxKey, before) {
-        if (!isPlaying && clips.isNotEmpty()) { delay(60); seekGlobal(player, clips, vm.state.value.playheadMs) }
+        if (!isPlaying && clips.isNotEmpty()) { delay(60); seekGlobal(player, pitems, vm.state.value.playheadMs) }
     }
-    LaunchedEffect(isPlaying, clips) {
+    LaunchedEffect(isPlaying, pitems) {
         while (isPlaying) {
-            val ph = globalPos(player, clips)
+            val ph = globalPos(player, pitems)
             vm.setPlayhead(ph)
             if (stopAt >= 0 && ph >= stopAt) { player.pause(); stopAt = -1L }
             delay(33)
@@ -161,6 +188,7 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
     var showTrim by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var showSafe by remember { mutableStateOf(false) }
+    var pickMode by remember { mutableIntStateOf(0) } // 1 = warna chroma, 2 = titik tracking
     val soon = { name: String -> scope.launch { snack.showSnackbar("$name belum tersedia") }; Unit }
 
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { vm.importUris(it) }
@@ -181,7 +209,7 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
     val saveVtt = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/vtt")) { u -> write(u, vm.subsText(true)) }
 
     val importMedia = { pickMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-    val seek = { ms: Long -> vm.setPlayhead(ms); seekGlobal(player, clips, ms) }
+    val seek = { ms: Long -> vm.setPlayhead(ms); seekGlobal(player, pitems, ms) }
     val resolver = remember(ctx) { FontStore.resolver(ctx) }
 
     val tClip = selClip ?: FxResolver.locate(clips, s.playheadMs)?.let { clips[it.first] }
@@ -225,7 +253,7 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                             vm.updateText(tid) { it.copy(x = (it.x + drag.x / w).coerceIn(0f, 1f), y = (it.y + drag.y / h).coerceIn(0f, 1f)) }
                         }
                     }) {
-                        drawIntoCanvas { c -> TextRenderer.draw(c.nativeCanvas, size.width, size.height, texts, s.playheadMs, resolver) }
+                        drawIntoCanvas { c -> TextRenderer.draw(c.nativeCanvas, size.width, size.height, if (p != null) Tracking.resolveTexts(p, texts, s.playheadMs) else texts, s.playheadMs, resolver) }
                         if (showSafe) {
                             val top = if (cv.ratio < 1f) 0.12f else 0.06f; val bottom = if (cv.ratio < 1f) 0.2f else 0.06f; val side = 0.05f
                             drawRect(Cyan, Offset(size.width * side, size.height * top),
@@ -233,6 +261,20 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                                 style = Stroke(2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
                         }
                     }
+                    if (tab == Tab.MASK && tClip != null && tClip.fx.mask.type > 0 && pickMode == 0) MaskOverlay(vm, tClip, cv)
+                    if (pickMode != 0 && tClip != null) Box(Modifier.fillMaxSize().background(Color(0x44000000)).pointerInput(pickMode, tClip.id, tLocal) {
+                        detectTapGestures { off ->
+                            val (fx, fy) = Tracking.toFrame(off.x / size.width, off.y / size.height, tClip.width, tClip.height, cv)
+                            val mode = pickMode; pickMode = 0
+                            val fxx = fx.coerceIn(0f, 1f); val fyy = fy.coerceIn(0f, 1f)
+                            if (mode == 1) scope.launch {
+                                val col = withContext(Dispatchers.IO) { Analyzer.colorAt(ctx, tClip, Spd.outToSrc(tClip, tLocal), fxx, fyy) }
+                                if (col != null) vm.commitFx(tClip.id) { it.copy(chroma = it.chroma.copy(color = col, on = true)) }
+                                else vm.msg("Gagal membaca warna")
+                            } else vm.startTrack(tClip.id, fxx, fyy, tLocal)
+                        }
+                    }) { Text(if (pickMode == 1) "Ketuk warna latar (green/blue screen)" else "Ketuk objek yang ingin dilacak",
+                        Modifier.align(Alignment.TopCenter).padding(8.dp), color = Color.White, fontSize = 12.sp) }
                     if (clips.isEmpty()) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("Belum ada media", color = Color.Gray); Spacer(Modifier.height(8.dp))
                         Button(importMedia) { Text("Impor video / foto") }
@@ -257,6 +299,7 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                 onZoom = { dpPerSec = (dpPerSec * it).coerceIn(8f, 600f) },
                 onSelect = { vm.select(it) }, onSeek = seek, modifier = Modifier.fillMaxWidth().height(150.dp))
 
+            TaskBar(vm)
             LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp)) {
                 items(Tab.entries.size) { i ->
@@ -296,6 +339,11 @@ fun EditorScreen(id: String, onBack: () -> Unit, onExport: (String) -> Unit, vm:
                     Tab.ADJUST -> AdjustPanel(vm, tClip, before, { before = it }, soon)
                     Tab.TRANSITION -> TransitionPanel(vm, tClip, tClip != null && tClip.id == clips.lastOrNull()?.id, previewTransition, soon)
                     Tab.KEYFRAME -> KeyframePanel(vm, tClip, s.playheadMs, tStart)
+                    Tab.CHROMA -> ChromaPanel(vm, tClip, { pickMode = 1 }, soon)
+                    Tab.MASK -> MaskPanel(vm, tClip, soon)
+                    Tab.TRACK -> TrackPanel(vm, s, tClip, tLocal, { pickMode = 2 }, soon)
+                    Tab.SPEED -> SpeedPanel(vm, tClip, soon)
+                    Tab.AI -> AiPanel(vm, tClip)
                 }
             }
         }

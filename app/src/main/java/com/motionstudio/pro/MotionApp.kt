@@ -14,12 +14,15 @@ class MotionApp : Application(), ImageLoaderFactory {
     }
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try { java.io.File(filesDir, "crash.txt").writeText(android.util.Log.getStackTraceString(e)) } catch (_: Throwable) {}
             prev?.uncaughtException(t, e)
         }
     }
+
+    companion object { lateinit var instance: MotionApp }
 
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this).components { add(VideoFrameDecoder.Factory()) }.build()

@@ -48,3 +48,18 @@ filter & efek dengan easing (linear, in, out, in-out, bezier) dan penanda ◆ di
 
 Catatan jujur: transisi berjalan "keluar-masuk" di batas klip (tanpa tumpang tindih), jadi crossfade/dissolve penuh dan 3D cube asli belum ada.
 Belum tersedia: histogram, RGB curves, color wheels, HSL, clarity, dehaze, AI background, keyframe untuk volume/teks/mask.
+
+
+## Tahap 4 (chroma key, mask, tracking, speed, AI/analisis)
+Berfungsi (diproses di GPU/CPU perangkat, tanpa server):
+- **Chroma key**: color picker (ketuk preview), preset green/blue, tolerance, edge softness, spill suppression, strength; latar pengganti warna solid.
+- **Mask**: persegi, lingkaran, linear, dan custom (poligon 4–8 titik); feather, expand, opacity, invert; posisi/ukuran bisa dianimasikan dengan keyframe; handle di preview.
+- **Kecepatan**: konstan 0.1x–10x, kurva speed-ramp yang bisa diedit + preset Montage, Hero, Bullet, Flash In, Flash Out (halus), freeze frame 2/4 dtk.
+- **Tracking**: lacak titik/wajah (block matching), teks menempel pada objek; titik manual untuk koreksi.
+- **Analisis**: deteksi adegan + potong otomatis, stabilisasi ringan/sedang/kuat (translasi + zoom minimal), auto reframe 9:16 (mengikuti gerakan/detail).
+
+Belum tersedia (ditandai di aplikasi): hapus latar AI, object removal, noise removal audio (butuh model ML), reverse video, latar chroma berupa foto/video,
+chroma multi-layer, mask untuk teks/efek, tempel stiker/efek ke track, tracking multi-titik.
+
+Catatan: stabilisasi hanya mengoreksi goyangan lambat–sedang (sampling 10 fps); auto reframe memakai heuristik sederhana, bukan deteksi subjek.
+Kode belum dikompilasi di lingkungan pembuatnya: bila build gagal, kirim baris `e:` dari log. Bagian paling rawan: `SpeedChangeEffect` (Media3 1.4.1) di `ExportViewModel.kt`.

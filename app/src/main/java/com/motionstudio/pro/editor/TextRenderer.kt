@@ -18,7 +18,7 @@ object TextRenderer {
         (c.animIn != TextAnim.NONE && t - c.startMs < ANIM_MS) || (c.animOut != TextAnim.NONE && c.endMs - t < ANIM_MS)
 
     fun key(items: List<TextClip>, t: Long): String =
-        items.filter { isActive(it, t) }.joinToString("|") { if (animating(it, t)) "${it.id}@${t / 16}" else it.id }
+        items.filter { isActive(it, t) }.joinToString("|") { if (animating(it, t) || it.trackId != null) "${it.id}@${t / 16}" else it.id }
 
     fun draw(canvas: AndroidCanvas, w: Float, h: Float, items: List<TextClip>, t: Long, tf: (TextClip) -> Typeface) {
         for (c in items) {

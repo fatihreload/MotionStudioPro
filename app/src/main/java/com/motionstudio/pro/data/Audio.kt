@@ -36,6 +36,7 @@ object AudioDecoder {
     fun decodeToPcm(
         ctx: Context, uri: Uri, startMs: Long, endMs: Long, out: File?,
         peaks: MutableList<Int>? = null, cancelled: () -> Boolean = { false },
+        speedAt: ((Long) -> Float)? = null,
     ): Long {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
@@ -95,7 +96,7 @@ object AudioDecoder {
                 }
                 if (first) { carryL = l[1]; carryR = r[1]; first = false }
                 l[0] = carryL; r[0] = carryR
-                val step = rate.toDouble() / SR
+                val step = rate.toDouble() / SR * (speedAt?.invoke(bufStartUs / 1000 - startMs) ?: 1f)
                 while (srcPos < n) {
                     val i0 = srcPos.toInt(); val fr = (srcPos - i0).toFloat()
                     emit(l[i0] + (l[i0 + 1] - l[i0]) * fr, r[i0] + (r[i0 + 1] - r[i0]) * fr)
@@ -195,7 +196,7 @@ object AudioMixer {
             for ((i, c) in p.clips.withIndex()) {
                 if (c.type == ClipType.VIDEO) {
                     val f = File(out.parentFile, "export_pcm_v$i.pcm"); temps += f
-                    val n = AudioDecoder.decodeToPcm(ctx, Uri.parse(c.uri), c.inMs, c.outMs, f, null, cancelled)
+                    val n = AudioDecoder.decodeToPcm(ctx, Uri.parse(c.uri), c.inMs, c.outMs, f, null, cancelled) { off -> Spd.speedAtSrc(c, off) }
                     if (n == -2L) return false
                     if (n > 0) srcs += Src(start * sr / 1000, f, n, c.volume, 0, 0)
                     onProgress(++jobDone * 0.5f / jobs.coerceAtLeast(1))

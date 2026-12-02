@@ -35,6 +35,7 @@ data class ClipFx(
     val effects: List<FxSlot> = emptyList(), val transition: Transition = Transition(),
     val posX: Float = 0f, val posY: Float = 0f, val scale: Float = 1f, val rotation: Float = 0f, val opacity: Float = 1f,
     val keys: Map<String, List<Keyframe>> = emptyMap(),
+    val chroma: ChromaKey = ChromaKey(), val mask: MaskSpec = MaskSpec(),
 )
 
 data class EffectDef(val type: String, val label: String, val cat: String, val glId: Int)
@@ -117,6 +118,7 @@ object Fx {
         ParamDef("opacity", "Opacity", 0f, 1f, 1f), ParamDef("brightness", "Brightness", -1f, 1f, 0f),
         ParamDef("contrast", "Contrast", -1f, 1f, 0f), ParamDef("saturation", "Saturation", -1f, 1f, 0f),
         ParamDef("filter", "Intensitas filter", 0f, 1f, 1f),
+        ParamDef("maskX", "Mask X", 0f, 1f, 0.5f), ParamDef("maskY", "Mask Y", 0f, 1f, 0.5f), ParamDef("maskScale", "Mask ukuran", 0.1f, 3f, 1f),
     )
 }
 
@@ -124,6 +126,7 @@ fun ClipFx.staticValue(key: String): Float = when (key) {
     "posX" -> posX; "posY" -> posY; "scale" -> scale; "rotation" -> rotation; "opacity" -> opacity
     "brightness" -> adjust.brightness; "contrast" -> adjust.contrast; "saturation" -> adjust.saturation
     "filter" -> filter.intensity
+    "maskX" -> mask.cx; "maskY" -> mask.cy; "maskScale" -> 1f
     else -> effects.firstOrNull { "fx:${it.id}" == key }?.intensity ?: 0f
 }
 
@@ -132,6 +135,7 @@ fun ClipFx.withStatic(key: String, v: Float): ClipFx = when (key) {
     "opacity" -> copy(opacity = v); "brightness" -> copy(adjust = adjust.copy(brightness = v))
     "contrast" -> copy(adjust = adjust.copy(contrast = v)); "saturation" -> copy(adjust = adjust.copy(saturation = v))
     "filter" -> copy(filter = filter.copy(intensity = v))
+    "maskX" -> copy(mask = mask.copy(cx = v)); "maskY" -> copy(mask = mask.copy(cy = v)); "maskScale" -> this
     else -> copy(effects = effects.map { if ("fx:${it.id}" == key) it.copy(intensity = v) else it })
 }
 
@@ -179,6 +183,11 @@ class FrameUniforms {
     val fxOp = floatArrayOf(1f, 1f, 1f, 1f)
     val tr = FloatArray(4)
     var trAxis = 0f
+    var keyOn = 0f
+    val key = FloatArray(3); val keyP = FloatArray(4)
+    var bgMode = 0f; val bg = FloatArray(3); var bgUri: String? = null
+    val mk = FloatArray(4); val mkS = FloatArray(4); val mkO = FloatArray(3)
+    val poly = FloatArray(16)
 }
 
 object FxResolver {
@@ -226,6 +235,25 @@ object FxResolver {
         u.a4[2] = a.grain + (fd?.grain ?: 0f) * k; u.a4[3] = a.fade + (fd?.fade ?: 0f) * k
         if (fd != null) for (j in 0..2) { u.shadow[j] = fd.shadow[j] * k; u.high[j] = fd.high[j] * k }
         u.mono = (fd?.mono ?: 0f) * k
+
+        val ck = fx.chroma
+        if (ck.on) {
+            u.keyOn = 1f
+            u.key[0] = ((ck.color shr 16) and 0xFF) / 255f; u.key[1] = ((ck.color shr 8) and 0xFF) / 255f; u.key[2] = (ck.color and 0xFF) / 255f
+            u.keyP[0] = ck.tolerance; u.keyP[1] = ck.softness; u.keyP[2] = ck.spill; u.keyP[3] = ck.strength
+            u.bgMode = ck.bgMode.toFloat()
+            u.bg[0] = ((ck.bgColor shr 16) and 0xFF) / 255f; u.bg[1] = ((ck.bgColor shr 8) and 0xFF) / 255f; u.bg[2] = (ck.bgColor and 0xFF) / 255f
+            u.bgUri = if (ck.bgMode == 2) ck.bgUri else null
+        }
+        val mk = fx.mask
+        if (mk.type > 0) {
+            val ms = p("maskScale", 1f)
+            u.mk[0] = mk.type.toFloat(); u.mk[1] = p("maskX", mk.cx); u.mk[2] = p("maskY", mk.cy); u.mk[3] = (mk.rot * PI / 180.0).toFloat()
+            u.mkS[0] = mk.w * ms; u.mkS[1] = mk.h * ms; u.mkS[2] = mk.feather; u.mkS[3] = mk.expand
+            u.mkO[0] = mk.opacity; u.mkO[1] = if (mk.invert) 1f else 0f
+            val n = (mk.poly.size / 2).coerceIn(0, 8); u.mkO[2] = n.toFloat()
+            for (j in 0 until n * 2) u.poly[j] = mk.poly[j]
+        }
 
         for ((i, s) in fx.effects.take(4).withIndex()) {
             val def = Fx.effectDef(s.type) ?: continue

@@ -26,8 +26,12 @@ data class Clip(
     val sizeBytes: Long,
     val volume: Float = 1f,
     val fx: ClipFx = ClipFx(),
+    val speed: Float = 1f,
+    val ramp: List<SpeedPt> = emptyList(),
+    val rampSmooth: Boolean = true,
 ) {
-    val durationMs: Long get() = outMs - inMs
+    /** Durasi pada timeline (domain output); memperhitungkan kecepatan / speed ramp. */
+    val durationMs: Long get() = Spd.outDuration(this)
 }
 
 @Serializable enum class AudioKind { MUSIC, VOICE }
@@ -55,6 +59,7 @@ data class TextClip(
     val opacity: Float = 1f, val x: Float = 0.5f, val y: Float = 0.5f,
     val animIn: TextAnim = TextAnim.NONE, val animOut: TextAnim = TextAnim.NONE,
     val lineHeight: Float = 1f, val letterSpacing: Float = 0f, val isCaption: Boolean = false,
+    val trackId: String? = null, val trackDx: Float = 0f, val trackDy: Float = 0f,
 ) {
     val endMs: Long get() = startMs + durationMs
     fun withStyleOf(o: TextClip) = copy(font = o.font, size = o.size, color = o.color, outlineColor = o.outlineColor,
@@ -78,6 +83,7 @@ data class Project(
     val audio: List<AudioClip> = emptyList(),
     val texts: List<TextClip> = emptyList(),
     val canvas: CanvasSpec = CanvasSpec(),
+    val tracks: List<MotionTrack> = emptyList(),
 ) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 }
